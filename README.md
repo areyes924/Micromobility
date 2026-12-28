@@ -1,338 +1,108 @@
-# Micromobility Demand and Weather
+# Bikeshare Demand and Weather: NYC vs. Los Angeles
 
+How does bikeshare demand move with the weather, once you account for time and place? And does the answer change between two very different cities?
 
-
-An hourly panel analysis of bikeshare demand in LA and NYC using fixed-effects count models.
-
-
-
-## Project motivation
-
-
-
-
-
-Urban bikeshare systems generate detailed, high-frequency data, but interpreting it is difficult. Ridership changes sharply by time of day, season, and location, and weather effects depend heavily on context. Without careful modeling, observational data can lead to overstated conclusions.
-
-
-
-This project builds a clean hourly panel from large bikeshare datasets and analyzes how ridership varies with short-term weather using interpretable statistical models that make uncertainty and modeling assumptions explicit.
-
-
-
-**Research Question:**
-
-**Conditional on time and place, how does bikeshare demand move with weather, and how do these relationships differ between cities?**
-
-Libraries used:
-* numpy
-* pandas
-* matplotlib
-* statsmodels
-* OpenMeteoAPI
-
-
-
-## Modeling approach
-
-
-
-### Hourly fixed-effects count models
-
-
-
-The primary analysis is implemented in:
-
-
-
-model/hourly\_GLM\_model.py
-
-
-
-For each city, the model takes the form:
-
-trip\_count ~ weather variables + weekend indicator + C(region) + C(month) + C(hour)
-
-
-
-* Poisson GLM fit first; Negative Binomial (NB2) used when overdispersion is present.
-* Standard errors are clustered by day (date\_id).
-* Uncertainty is reported using clustered standard errors and confidence intervals.
-* Predicted values are used only for diagnostics and visualization, not for forecasting claims.
-
-
-
-### Specification comparison: with vs. without temperature
-
-
-
-I wasn't sure if temperature actually contributed explanatory power once accounting for hour of day/month of year. To test this, I included:
-
-
-
-model/GLM\_model\_with\_vs\_without\_temperature.py
-
-
-
-This script compares two specifications:
-
-
-
-* FULL: includes temperature
-* REDUCED: excludes temperature
-
-
-
-Models are compared in-sample using:
-
-
-
-* Log-likelihood
-* AIC
-* BIC
-* Pseudo R² relative to a null model
-
-
-
-These comparisons are used to assess redundancy and specification choice.
-
-
-
-## Data sources
-
-
-
-In both cases, time windows were chosen during periods of low/no expansion so that wouldn't affect the model's interpretation.
-
-
-
-### Los Angeles - Metro Bike Share
-
-
-
-* Time window: July 1, 2024 -> September 30, 2025 (1.25 years)
-* Scale: ~538k raw trips
-* Regions: Downtown LA, Westside, North Hollywood
-* Inputs: Quarterly Metro Bike Share trip files and station metadata
-* Dataset: https://bikeshare.metro.net/about/data/
-
-
-
-Cleaning and filtering (intentionally conservative):
-
-
-
-* Drop trips with missing timestamps, stations, or duration
-* Remove virtual station 3000
-* Drop duplicates on (start time, end time, stations, bike ID)
-* Cap duration at 10 hours (to remove system outages and abandoned bikes)
-* Remove same-station trips under 15 minutes
-* Trips are aggregated to region × date × hour. Zero-trip hours are explicitly preserved by left-joining onto the full weather time grid.
-
-
-
-### New York City - Citi Bike
-
-
-
-* Time window: December 31, 2022 -> December 31, 2023 (one year)
-* Scale: ~35 million raw trips
-* Regions: Simple lat/lon geometry buckets (South, Middle, North, East)
-* Inputs: Many monthly Citibike trip files (not uploaded to GitHub)
-* Dataset: https://citibikenyc.com/system-data
-
-
-
-Processing notes:
-
-
-
-* Monthly CSVs ingested in chunks to manage scale
-* Duration and same-station filters mirror the LA pipeline
-* Since there was no station map dataset, region assignment was performed via approximate bounding boxes (using latitude+longitude) -- Expansion of project could find exact latitude/longitude maps of NYC and assign each start trip to a borough. This solution makes region effects arbitrary, but shouldn't affect weather coefficients.
-* Final panel structure matches LA (region × date × hour, zero-trip hours preserved) to feed into same model.
-
-
-
-### Weather data
-
-
-
-* Source: OpenMeteo archive API
-* Dataset: https://open-meteo.com/en/docs/historical-weather-api
-* Variables used in modeling: temperature, rain, snow (when present)
-* Representation: One center-point latitude/longitude per region
-
-
-
-Time handling:
-
-* Weather indexed in UTC and converted to local time
-* Fall-back DST duplicate hour removed (earlier UTC hour retained)
-* Weather generation is standardized and reproducible across all regions and cities.
-
-
+I built hourly panels from about 35 million Citi Bike and LA Metro Bike Share trips, joined them to hourly weather, and fit count models with region, month and hour fixed effects.
 
 ## Results
 
+Estimated change in hourly trips, holding region, month, hour and the other variables fixed (95% CI):
 
+| | New York City | Los Angeles |
+|---|---|---|
+| **Each extra 1 °C** | **+2.5%** (2.0 to 3.0) | **−1.2%** (−1.6 to −0.7) |
+| **Each extra 1 mm of rain in the hour** | **−10.6%** (−13.8 to −7.3) | **−28.1%** (−40.4 to −13.3) |
+| **Weekend** | −2.0% (−6.6 to 2.8), not distinguishable from zero | +8.2% (4.8 to 11.7) |
 
-### New York City
+- **Temperature goes in opposite directions.** Warmer hours have more trips in NYC and slightly fewer in LA.
+- **Rain reduces trips in both cities.** LA's estimate is larger but much less certain, because it rarely rains there.
+- **Snow** is strongly negative in NYC (−56% per mm of water equivalent, CI −70 to −37). LA had none in this period.
 
+These are associations, not causal effects.
 
+![Average hourly trips by region, NYC](plots/assembly/NYC_hourly_trips_by_region.png)
 
-NYC ridership is highly overdispersed under Poisson (Pearson dispersion ≈ 128.6), so NB2 is used.
+## Data
 
+| | New York City | Los Angeles |
+|---|---|---|
+| Source | [Citi Bike](https://citibikenyc.com/system-data) | [Metro Bike Share](https://bikeshare.metro.net/about/data/) |
+| Period | 2023 | July 2024 to September 2025 |
+| Trips after cleaning | 34.5 million | 539 thousand |
+| Regions | South, Middle, North, East | Downtown LA, Westside, North Hollywood |
+| Panel rows (region × date × hour) | 35,036 | 32,901 |
 
+Weather comes from the [Open-Meteo archive API](https://open-meteo.com/en/docs/historical-weather-api), using one central point per region.
 
-Temperature contributes explanatory value even after controlling for region, month, and hour fixed effects (FULL beats REDUCED by ΔAIC ≈ −1287 and ΔBIC ≈ −1278).
+**Cleaning**
 
+- Dropped trips with missing timestamps or locations, and trips over 10 hours.
+- Dropped trips under 15 minutes that started and ended at the same station, since those are mostly people putting a bike straight back.
+- Kept hours with zero trips by joining trips onto the full weather grid. Otherwise the model would only see hours when someone rode.
+- Read the Citi Bike files (about 10 GB) in chunks and aggregated them to hourly counts as they loaded.
 
-
-Conditional associations in the NB2 model:
-
-
-
-* temperature is positive (0.0245 per °C, 95% CI \[0.019, 0.030])
-* rain is negative (−0.112 per mm, CI \[−0.148, −0.076])
-* snow is strongly negative (−0.83 per mm, CI \[−1.20, −0.46])
-* weekend differences are not distinguishable from zero in this specification
-
-
-
-### Los Angeles
-
-
-
-LA shows mild overdispersion under Poisson (Pearson dispersion ≈ 3.0); NB2 is used for consistency and to account for remaining dispersion.
-
-
-
-Temperature improves fit modestly (ΔAIC ≈ −137; ΔBIC ≈ −129) and its estimated association is small and negative (−0.0119 per °C, CI \[−0.017, −0.007]).
-
-
-
-* Rain is negative and large in magnitude (−0.33 per mm), though estimates are less precise because rain events are comparatively rare.
-* There was no snowfall in any of the LA regions during the timeframe, so snow is excluded from the model
-* Weekends are modestly higher in this specification (0.079, about an 8% conditional difference).
-
-
-
-### Cross-city interpretation
-
-
-
-The modeling framework is consistent across cities, but results differ meaningfully:
-
-
-
-* NYC shows stronger weather sensitivity and higher residual variability
-* LA shows stronger calendar structure and weaker temperature effects
-
-
-
-These differences are city-specific conditional associations.
-
-## 
-
-## What changed during development / what I learned
-
-
-
-1 / Different types of models
-
-
-
-I was initially using an Ordinary Least Squares (OLS) model on the panel. When plotting predicted versus actual values, I saw that the model produced negative predicted trip counts, which prompted me to notice other issues with OLS. I learned OLS assumes continuous outcomes and constant variance, while hourly trip counts are discrete, non-negative, and very variable. These violations meant that both the predictions and the inferred effects were not interpretable, leading me to switch to count models designed for this setting.
-
-
-
-2 / Refining model specification
-
-
-
-An early specification included e-bike usage as a covariate. This fed rider behavior back into the model and blurred the interpretation of weather effects. Removing it clarified the estimand and refocused the model on how demand varies with exogenous conditions.
-
-
-
-3 / Scaling constraints
-
-
-
-Moving from LA to NYC required re-architecting the pipeline around hourly aggregation to handle tens of millions of trips while preserving consistent modeling inputs.
-
-
-
-
-
-## Repository Structure
-
-
+## Model
 
 ```
-assembly/
-  constants.py
-  acquire_weather_data.py
-  LA_clean_metro_trips.py
-  LA_assemble_panels.py
-  NYC_assemble_panels.py
-
-data/
-  raw/
-    LA/
-      metro-bike-share-stations.csv
-      metro-trips-*.csv
-  processed/
-    metro_trips/
-      metro_trips_24-25.csv
-    weather_data/
-      DTLA_hourly_24-25.csv
-      Westside_hourly_24-25.csv
-      North_Hollywood_hourly_24-25.csv
-      NYC_*_hourly_2023.csv
-    panels/
-      LA_hourly_24-25.csv
-      NYC_hourly_2023.csv
-
-model/
-  hourly_GLM_model.py
-  GLM_model_with_vs_without_temperature.py
-  obsolete_hourly_OLS_model.py
-
-results/
-  GLM/
-    LA/
-      GLM_regression_summary_*.txt
-      GLM_Full_Vs_Reduced.txt
-      GLM_elasticity_table.csv
-    NYC/
-      GLM_regression_summary_*.txt
-      GLM_Full_Vs_Reduced.txt
-      GLM_elasticity_table.csv
-
-plots/
-  assembly/
-    LA_hourly_trips_by_region.png
-    NYC_hourly_trips_by_region.png
-  GLM/
-    LA_predicted_vs_actual_hourly_NB2.png
-    NYC_predicted_vs_actual_hourly_NB2.png
-
+trips ~ temperature + rain + snow (NYC only) + weekend + region + month + hour
 ```
 
+- **Negative binomial (NB2).** I fit a Poisson model first, but trip counts vary far more than Poisson allows, especially in NYC (Pearson dispersion of 128.6, vs. 3.0 in LA).
+- **Standard errors clustered by day**, because hours within the same day aren't independent.
+- **Is temperature worth including?** I wasn't sure it would add anything once hour and month were in the model, so I compared versions with and without it. Including it fit better in both cities (ΔAIC of −1,287 in NYC and −137 in LA).
 
+![Predicted vs. actual hourly trips, NYC](plots/GLM/NYC_predicted_vs_actual_hourly_NB2.png)
 
-Raw Citi Bike trip files (~10GB) are not included due to size constraints. The final hourly panel for NYC is included so all modeling results are reproducible.
+The NYC model tends to underpredict the busiest hours.
 
-### 
+## What I learned
 
-## Interpretation notes / Summary
+**1. Different types of models**
 
+I was initially using an Ordinary Least Squares (OLS) model on the panel. When plotting predicted versus actual values, I saw that the model produced negative predicted trip counts, which prompted me to notice other issues with OLS. I learned OLS assumes continuous outcomes and constant variance, while hourly trip counts are discrete, non-negative, and very variable. That led me to switch to count models designed for this setting.
 
+**2. Refining the model**
 
-These results describe conditional associations, not causal effects. Time and location fixed effects explain most of the variation, so the weather coefficients capture how demand changes within the same place and time context. Differences between Los Angeles and New York City reflect structural differences, as well as modeling choices.
+An early version included e-bike usage as a covariate. This fed rider behavior back into the model and blurred the interpretation of weather effects. Removing it refocused the model on how demand varies with outside conditions.
 
+**3. Scaling up**
 
+Moving from LA to NYC meant rebuilding the pipeline around hourly aggregation to handle tens of millions of trips while keeping the modeling inputs consistent.
 
-Overall, this project demonstrates an approach for studying short-term weather sensitivity in large urban bikeshare systems using reproducible panel construction and interpretable count models.
+## Limitations
 
+- **The last day of each panel is wrong.** The date filter leaves out trips on the final day (December 31, 2023 in NYC; September 30, 2025 in LA), so those hours show up as zeros. Refitting without them barely changes the weather estimates: temperature goes from +2.5% to +2.4% in NYC and stays at −1.2% in LA.
+- **NYC regions are rough latitude/longitude boxes**, not boroughs. "East," for example, covers Queens but also part of Brooklyn.
+- **One weather point per region** misses local differences.
+- **Temperature is linear in the model**, so it can't show demand dropping off on very hot days.
+- **The two cities cover different periods**, so some of the gap between them could come from timing.
+- **Model comparisons are in-sample.** I don't make forecasting claims.
+
+## Running it
+
+The processed panels are included, so you can rerun the models without downloading anything. Run these from the top folder:
+
+```bash
+pip install numpy pandas matplotlib statsmodels patsy
+python model/hourly_GLM_model.py
+python model/GLM_model_with_vs_without_temperature.py
+```
+
+Both default to NYC. To run LA, switch the city and file paths at the top of each script.
+
+To rebuild the panels:
+
+1. Set the dates in `assembly/constants.py`.
+2. Run `acquire_weather_data.py` once per region (also needs `openmeteo-requests`, `requests-cache` and `retry-requests`).
+3. For LA, run `LA_clean_metro_trips.py`, then `LA_assemble_panels.py`.
+4. For NYC, put the monthly Citi Bike CSVs in `data/raw/NYC/`, then run `NYC_assemble_panels.py`. The raw files aren't in the repo because of their size.
+
+## Folders
+
+```
+assembly/   get weather, clean trips, build the hourly panels
+model/      count models, temperature comparison, old OLS model
+data/       LA raw trips, weather, final panels for both cities
+results/    regression summaries and effect tables
+plots/      charts of the data and model fit
+```
